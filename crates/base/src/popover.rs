@@ -1,9 +1,9 @@
 use std::rc::Rc;
 
 use gpui::{
-    Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _,
-    Render, RenderOnce, Role, StatefulInteractiveElement as _, Subscription, Window, div,
+    Anchor, AnyElement, App, Context, DismissEvent, ElementId, EventEmitter, FocusHandle, Focusable,
+    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, ParentElement as _, Render,
+    RenderOnce, Role, StatefulInteractiveElement as _, Subscription, Window, div,
     prelude::FluentBuilder as _,
 };
 
@@ -273,6 +273,22 @@ impl RenderOnce for Popover {
                     });
                     cx.notify(parent_view_id);
                 }
+            })
+            // Touches don't generate mouse events; handle taps on the trigger
+            // through the synthesized touch click instead.
+            .on_click({
+                let state = state.clone();
+                move |event, window, cx| {
+                    if !matches!(event, gpui::ClickEvent::Touch(_)) {
+                        return;
+                    }
+                    cx.stop_propagation();
+                    state.update(cx, |state, cx| {
+                        state.set_open(open, cx);
+                        state.toggle_open(window, cx);
+                    });
+                    cx.notify(parent_view_id);
+                }
             });
         if !open {
             return popup.into_any_element();
@@ -300,7 +316,16 @@ impl RenderOnce for Popover {
                         cx.notify(parent_view_id);
                     }
                 })
+                .on_touch_down_out({
+                    let state = state.clone();
+                    move |_, window, cx| {
+                        state.update(cx, |state, cx| state.dismiss(window, cx));
+                        cx.notify(parent_view_id);
+                        cx.stop_propagation();
+                    }
+                })
             });
+
         popup.content(content).into_any_element()
     }
 }
@@ -308,7 +333,9 @@ impl RenderOnce for Popover {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{AppContext as _, Context, Render, Styled as _, point, px};
+    use gpui::{
+        AppContext as _, Context, Render, Styled as _, TouchEvent, TouchId, TouchPhase, point, px,
+    };
     use std::{cell::RefCell, rc::Rc};
 
     /// Popover state lives in element state, which is collected as soon as it
@@ -386,6 +413,33 @@ mod tests {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         assert!(cx.debug_bounds("base-popover-content").is_none());
         assert_eq!(&*changes.borrow(), &[true, false, false]);
+    }
+
+    #[gpui::test]
+    fn unstyled_popover_dismisses_on_touch_outside(cx: &mut gpui::TestAppContext) {
+        cx.update(crate::init);
+        let (_, cx) = cx.add_window_view(|_, _| PopoverHarness {
+            changes: Rc::new(RefCell::new(Vec::new())),
+            default_open: true,
+        });
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("base-popover-content").is_some());
+
+        let started = TouchEvent {
+            id: TouchId(1),
+            phase: TouchPhase::Started,
+            position: point(px(300.), px(300.)),
+            predicted_position: None,
+            force: None,
+        };
+        cx.simulate_event(started.clone());
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        assert!(cx.debug_bounds("base-popover-content").is_none());
+        cx.simulate_event(TouchEvent {
+            phase: TouchPhase::Ended,
+            ..started
+        });
     }
 
     #[gpui::test]

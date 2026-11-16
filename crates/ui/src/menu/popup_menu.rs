@@ -302,6 +302,8 @@ pub struct PopupMenu {
     scrollable: bool,
     external_link_icon: bool,
     scroll_handle: ScrollHandle,
+    // Bounds of the outer popup-menu container, updated on render.
+    outer_bounds: Bounds<Pixels>,
     // This will update on render
     submenu_anchor: (Anchor, Pixels),
 
@@ -337,6 +339,7 @@ impl PopupMenu {
             bounds: Bounds::default(),
             scrollable: false,
             scroll_handle: ScrollHandle::default(),
+            outer_bounds: Bounds::default(),
             external_link_icon: true,
             size: Size::default(),
             submenu_anchor: (Anchor::TopLeft, Pixels::ZERO),
@@ -1081,6 +1084,23 @@ impl PopupMenu {
         self.dismiss(&Cancel, window, cx);
     }
 
+    /// Returns true if the position is inside this menu or any of its submenus.
+    fn hit_test_menu(&self, position: &Point<Pixels>, cx: &App) -> bool {
+        if self.outer_bounds.contains(position) {
+            return true;
+        }
+
+        for item in &self.menu_items {
+            if let PopupMenuItem::Submenu { menu, .. } = item {
+                if menu.read(cx).hit_test_menu(position, cx) {
+                    return true;
+                }
+            }
+        }
+
+        false
+    }
+
     fn on_mouse_down_out(
         &mut self,
         e: &MouseDownEvent,
@@ -1406,6 +1426,10 @@ impl Render for PopupMenu {
         }
 
         let view = cx.entity().clone();
+        let outer_view = view.clone();
+
+        let dismiss_view = view.clone();
+
         let items_count = self.menu_items.len();
 
         let max_height = self.max_height.unwrap_or_else(|| {
@@ -1437,10 +1461,22 @@ impl Render for PopupMenu {
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+            .on_touch_down_out(move |event, window, cx| {
+                dismiss_view.update(cx, |this, cx| {
+                    if this.outer_bounds.is_empty() {
+                        return;
+                    }
+                    if !this.hit_test_menu(&event.position, cx) {
+                        this.handle_dismiss(&event.position, window, cx);
+                        cx.stop_propagation();
+                    }
+                });
+            })
             .popover_style(cx)
             .text_color(cx.theme().popover_foreground)
             .relative()
             .occlude()
+            .on_prepaint(move |bounds, _, cx| outer_view.update(cx, |r, _| r.outer_bounds = bounds))
             .child(
                 v_flex()
                     .id("items")

@@ -84,21 +84,27 @@ pub(crate) fn dropdown_popup(
     bounds: Bounds<Pixels>,
     surface: impl IntoElement + Styled + 'static,
     cx: &App,
-) -> gpui_base::Positioner {
+) -> gpui::AnimationElement<gpui_base::Positioner> {
+    let id = id.into();
     let travel: f32 = DROPDOWN_ENTER_OFFSET.into();
     // Read out here: the animation runs long after `cx` is gone.
     let ring = popover_ring(cx);
-
-    dropdown_positioner(bounds).child(surface.with_animation(
-        id,
-        Animation::new(DROPDOWN_ENTER_DURATION).with_easing(ease_out_cubic),
+    let animation = Animation::new(DROPDOWN_ENTER_DURATION).with_easing(ease_out_cubic);
+    let surface = surface.with_animation(
+        id.clone(),
+        animation.clone(),
         move |surface, delta| {
             surface
-                .top(px(travel * (1. - delta)))
                 .opacity(delta)
                 .shadow(popover_shadow(ring, delta * delta * delta))
         },
-    ))
+    );
+
+    dropdown_positioner(bounds)
+        .child(surface)
+        .with_animation(id, animation, move |positioner, delta| {
+            positioner.offset(px(6. + travel * (1. - delta)))
+        })
 }
 
 /// A popover element that can be triggered by a button or any other element.
@@ -489,10 +495,8 @@ mod tests {
         window.update(|window, cx| window.draw(cx).clear(cx));
         let opening = window.debug_bounds("surface").unwrap().origin;
 
-        // The animation runs off the wall clock, so settling is waited out
-        // rather than stepped. Several times the duration leaves room for a
-        // loaded machine.
-        std::thread::sleep(DROPDOWN_ENTER_DURATION * 4);
+        window.executor().advance_clock(DROPDOWN_ENTER_DURATION * 2);
+        window.run_until_parked();
         window.update(|window, cx| window.draw(cx).clear(cx));
         let settled = window.debug_bounds("surface").unwrap().origin;
 
